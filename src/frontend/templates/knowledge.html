@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% block title %}Knowledge Base - Agentic AI Data System{% endblock %}
+{% block content %}
+<h1 class="text-3xl font-bold text-gray-900 mb-6">Knowledge Base</h1>
+
+<!-- Stats -->
+<div class="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8" id="kb-stats">
+    <div class="bg-white rounded-lg shadow p-6">
+        <div class="text-sm text-gray-500">Vector Store</div>
+        <div class="text-2xl font-bold text-blue-600" id="vector-count">-</div>
+    </div>
+    <div class="bg-white rounded-lg shadow p-6">
+        <div class="text-sm text-gray-500">Graph Store</div>
+        <div class="text-2xl font-bold text-green-600" id="graph-count">-</div>
+    </div>
+    <div class="bg-white rounded-lg shadow p-6">
+        <div class="text-sm text-gray-500">Sparse Store</div>
+        <div class="text-2xl font-bold text-purple-600" id="sparse-count">-</div>
+    </div>
+</div>
+
+<!-- Search -->
+<div class="bg-white rounded-lg shadow p-6 mb-8">
+    <h2 class="text-xl font-semibold mb-4">Hybrid Search</h2>
+    <div class="flex gap-4">
+        <input type="text" id="search-query" placeholder="Search the knowledge base..." class="flex-1 border rounded px-4 py-2 text-sm" onkeypress="if(event.key==='Enter')searchKB()">
+        <button onclick="searchKB()" class="bg-blue-600 text-white px-6 py-2 rounded hover:bg-blue-700 transition text-sm">Search</button>
+    </div>
+</div>
+
+<!-- Results -->
+<div id="search-results" class="hidden">
+    <div class="bg-white rounded-lg shadow p-6">
+        <h2 class="text-xl font-semibold mb-4">Results <span id="result-meta" class="text-sm font-normal text-gray-500"></span></h2>
+        <div id="results-content"></div>
+    </div>
+</div>
+
+<script>
+async function loadKBStats() {
+    try {
+        const stats = await api('/api/knowledge/stats');
+        document.getElementById('vector-count').textContent = stats.vector_count || 0;
+        document.getElementById('graph-count').textContent = `${stats.graph?.nodes || 0} nodes`;
+        document.getElementById('sparse-count').textContent = stats.sparse_count || 0;
+    } catch(e) {}
+}
+
+async function searchKB() {
+    const q = document.getElementById('search-query').value;
+    if (!q) return;
+    const container = document.getElementById('search-results');
+    container.classList.remove('hidden');
+    document.getElementById('results-content').innerHTML = '<div class="text-gray-500">Searching...</div>';
+    try {
+        const result = await api(`/api/knowledge/search?q=${encodeURIComponent(q)}&top_k=10`);
+        document.getElementById('result-meta').textContent = `(${result.fused_results?.length || 0} results in ${result.retrieval_time_ms}ms)`;
+        const fused = result.fused_results || [];
+        if (!fused.length) {
+            document.getElementById('results-content').innerHTML = '<div class="text-gray-500">No results found. Run a pipeline first to index data.</div>';
+            return;
+        }
+        document.getElementById('results-content').innerHTML = fused.map((r, i) => `
+            <div class="border-b py-3 ${i === 0 ? '' : ''}">
+                <div class="flex justify-between items-start">
+                    <span class="font-mono text-xs text-gray-400">${r.id}</span>
+                    <div class="flex gap-1">${(r.sources||[]).map(s => `<span class="px-2 py-0.5 rounded text-xs ${s==='vector'?'bg-blue-100 text-blue-800':s==='graph'?'bg-green-100 text-green-800':'bg-purple-100 text-purple-800'}">${s}</span>`).join('')}</div>
+                </div>
+                <p class="text-sm mt-1">${r.text}</p>
+                <div class="text-xs text-gray-400 mt-1">Score: ${(r.score||0).toFixed(3)}</div>
+            </div>
+        `).join('');
+    } catch(e) {
+        document.getElementById('results-content').innerHTML = `<div class="text-red-500">Error: ${e.message}</div>`;
+    }
+}
+
+loadKBStats();
+</script>
+{% endblock %}

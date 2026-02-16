@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Connectors - Agentic AI Data System{% endblock %}
+{% block content %}
+<h1 class="text-3xl font-bold text-gray-900 mb-6">Connectors</h1>
+
+<div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 mb-8" id="connectors-grid">
+    <div class="text-gray-500">Loading connectors...</div>
+</div>
+
+<div id="schema-detail" class="bg-white rounded-lg shadow p-6 hidden">
+    <h2 class="text-xl font-semibold mb-4">Discovered Schema</h2>
+    <pre id="schema-json" class="bg-gray-50 p-4 rounded text-xs overflow-auto max-h-96"></pre>
+</div>
+
+<script>
+async function loadConnectors() {
+    const data = await api('/api/connectors');
+    const grid = document.getElementById('connectors-grid');
+    grid.innerHTML = data.connectors.map(c => `
+        <div class="bg-white rounded-lg shadow p-6 hover:shadow-md transition">
+            <h3 class="font-semibold text-lg mb-1">${c.system_type || c.name}</h3>
+            <p class="text-sm text-gray-500 mb-1">${c.table || ''}</p>
+            <p class="text-sm text-gray-600 mb-3">${c.description?.substring(0, 100) || ''}...</p>
+            <div class="flex justify-between items-center">
+                <span class="text-xs text-gray-400">${c.field_count || 0} fields</span>
+                <button onclick="discoverSchema('${c.name}')" class="bg-blue-600 text-white px-4 py-1.5 rounded text-sm hover:bg-blue-700 transition">Discover</button>
+            </div>
+        </div>
+    `).join('');
+}
+
+async function discoverSchema(name) {
+    const detail = document.getElementById('schema-detail');
+    const json = document.getElementById('schema-json');
+    detail.classList.remove('hidden');
+    json.textContent = 'Discovering schema...';
+    try {
+        const result = await api(`/api/connectors/${name}/discover`, 'POST');
+        json.textContent = JSON.stringify(result, null, 2);
+    } catch(e) {
+        json.textContent = 'Error: ' + e.message;
+    }
+}
+
+loadConnectors();
+</script>
+{% endblock %}

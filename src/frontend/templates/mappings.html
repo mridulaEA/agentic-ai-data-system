@@ -1,0 +1,102 @@
+{% extends "base.html" %}
+{% block title %}Mappings - Agentic AI Data System{% endblock %}
+{% block content %}
+<h1 class="text-3xl font-bold text-gray-900 mb-6">Schema Mappings</h1>
+
+<!-- Generate Mapping -->
+<div class="bg-white rounded-lg shadow p-6 mb-8">
+    <h2 class="text-xl font-semibold mb-4">Generate New Mapping</h2>
+    <div class="flex gap-4 items-end">
+        <div>
+            <label class="block text-sm text-gray-600 mb-1">Source System</label>
+            <select id="map-source" class="border rounded px-3 py-2 text-sm">
+                <option value="sap">SAP</option>
+                <option value="sap_payments">SAP Payments</option>
+                <option value="servicenow">ServiceNow</option>
+                <option value="snowflake">Snowflake</option>
+                <option value="salesforce">Salesforce</option>
+            </select>
+        </div>
+        <div>
+            <label class="block text-sm text-gray-600 mb-1">Target Schema</label>
+            <select id="map-target" class="border rounded px-3 py-2 text-sm">
+                <option value="unified_customer">Unified Customer</option>
+                <option value="unified_incident">Unified Incident</option>
+                <option value="unified_payment">Unified Payment</option>
+            </select>
+        </div>
+        <button onclick="generateMapping()" class="bg-blue-600 text-white px-6 py-2 rounded hover:bg-blue-700 transition text-sm">Generate</button>
+    </div>
+    <div id="mapping-result" class="mt-4 hidden"></div>
+</div>
+
+<!-- Existing Mappings -->
+<div class="bg-white rounded-lg shadow p-6">
+    <h2 class="text-xl font-semibold mb-4">Existing Mappings</h2>
+    <div id="mappings-list" class="text-gray-500 text-sm">Loading...</div>
+</div>
+
+<script>
+async function generateMapping() {
+    const source = document.getElementById('map-source').value;
+    const target = document.getElementById('map-target').value;
+    const el = document.getElementById('mapping-result');
+    el.className = 'mt-4 p-4 bg-blue-50 rounded text-sm';
+    el.textContent = 'Generating mapping...';
+    try {
+        const result = await api('/api/mappings/generate', 'POST', { source_system: source, target_schema: target });
+        el.className = 'mt-4 fade-in';
+        el.innerHTML = `
+            <div class="bg-green-50 p-4 rounded mb-4">
+                <div class="font-semibold text-green-800">Mapping Generated (ID: ${result.id || 'N/A'})</div>
+                <div class="text-sm mt-1">Confidence: ${((result.confidence_score || 0) * 100).toFixed(0)}% | ${result.field_mappings?.length || 0} field mappings</div>
+            </div>
+            <div class="bg-gray-50 p-4 rounded">
+                <details><summary class="cursor-pointer font-medium text-sm">View Mapping Details</summary>
+                <pre class="mt-2 text-xs overflow-auto max-h-96">${JSON.stringify(result, null, 2)}</pre>
+                </details>
+            </div>`;
+        if (result.id) {
+            el.innerHTML += `<div class="mt-3 flex gap-2">
+                <button onclick="approveMapping('${result.id}')" class="bg-green-600 text-white px-4 py-1.5 rounded text-sm hover:bg-green-700">Approve</button>
+                <button onclick="applyMapping('${result.id}')" class="bg-purple-600 text-white px-4 py-1.5 rounded text-sm hover:bg-purple-700">Apply & Transform</button>
+            </div>`;
+        }
+        loadMappings();
+    } catch(e) {
+        el.className = 'mt-4 p-4 bg-red-50 rounded text-sm';
+        el.textContent = 'Error: ' + (e.message || e);
+    }
+}
+
+async function approveMapping(id) {
+    await api(`/api/mappings/${id}/approve`, 'PUT');
+    loadMappings();
+}
+
+async function applyMapping(id) {
+    try {
+        const result = await api(`/api/mappings/${id}/apply`, 'POST');
+        alert(`Transformed ${result.record_count} records!`);
+    } catch(e) { alert('Error: ' + e.message); }
+}
+
+async function loadMappings() {
+    const data = await api('/api/mappings');
+    const el = document.getElementById('mappings-list');
+    if (!data.mappings?.length) { el.textContent = 'No mappings yet.'; return; }
+    el.innerHTML = '<table class="w-full text-left text-sm"><thead><tr class="border-b"><th class="pb-2">ID</th><th class="pb-2">Source</th><th class="pb-2">Target</th><th class="pb-2">Confidence</th><th class="pb-2">Status</th><th class="pb-2">Actions</th></tr></thead><tbody>' +
+        data.mappings.map(m => `<tr class="border-b">
+            <td class="py-2 font-mono text-xs">${m.id || ''}</td>
+            <td>${m.source_system || ''}</td>
+            <td>${m.target_schema || ''}</td>
+            <td>${((m.confidence_score || 0) * 100).toFixed(0)}%</td>
+            <td><span class="px-2 py-1 rounded text-xs ${m.approved ? 'bg-green-100 text-green-800' : 'bg-yellow-100 text-yellow-800'}">${m.approved ? 'Approved' : 'Pending'}</span></td>
+            <td class="flex gap-1">${!m.approved ? `<button onclick="approveMapping('${m.id}')" class="text-green-600 hover:underline text-xs">Approve</button>` : ''}
+            <button onclick="applyMapping('${m.id}')" class="text-purple-600 hover:underline text-xs">Apply</button></td>
+        </tr>`).join('') + '</tbody></table>';
+}
+
+loadMappings();
+</script>
+{% endblock %}

@@ -1,0 +1,93 @@
+{% extends "base.html" %}
+{% block title %}Agents - Agentic AI Data System{% endblock %}
+{% block content %}
+<h1 class="text-3xl font-bold text-gray-900 mb-6">AI Agents</h1>
+
+<!-- Agent List -->
+<div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8" id="agents-grid">
+    <div class="text-gray-500">Loading agents...</div>
+</div>
+
+<!-- Chat Interface -->
+<div class="bg-white rounded-lg shadow p-6">
+    <h2 class="text-xl font-semibold mb-4">Agent Query</h2>
+    <div class="flex gap-4 items-end mb-4">
+        <div>
+            <label class="block text-sm text-gray-600 mb-1">Agent</label>
+            <select id="agent-select" class="border rounded px-3 py-2 text-sm">
+                <option value="cashapp">CashApp (Payment Anomaly)</option>
+            </select>
+        </div>
+        <div class="flex-1">
+            <label class="block text-sm text-gray-600 mb-1">Query</label>
+            <input type="text" id="agent-query" placeholder="e.g., Find anomalous payments" class="w-full border rounded px-4 py-2 text-sm" onkeypress="if(event.key==='Enter')queryAgent()">
+        </div>
+        <button onclick="queryAgent()" class="bg-blue-600 text-white px-6 py-2 rounded hover:bg-blue-700 transition text-sm">Ask</button>
+    </div>
+    <div id="agent-result" class="hidden"></div>
+</div>
+
+<script>
+async function loadAgents() {
+    try {
+        const data = await api('/api/agents');
+        const grid = document.getElementById('agents-grid');
+        grid.innerHTML = data.agents.map(a => `
+            <div class="bg-white rounded-lg shadow p-6 border-l-4 border-blue-500">
+                <h3 class="font-semibold text-lg">${a.name}</h3>
+                <p class="text-sm text-gray-600 mt-1">${a.description}</p>
+            </div>
+        `).join('');
+    } catch(e) {}
+}
+
+async function queryAgent() {
+    const agent = document.getElementById('agent-select').value;
+    const query = document.getElementById('agent-query').value;
+    if (!query) return;
+    const el = document.getElementById('agent-result');
+    el.className = 'mt-4 p-4 bg-blue-50 rounded text-sm';
+    el.textContent = 'Querying agent...';
+    try {
+        const result = await api(`/api/agents/${agent}/query`, 'POST', { query });
+        el.className = 'mt-4 fade-in';
+        let html = `<div class="bg-white border rounded-lg p-4 mb-4">
+            <div class="font-semibold text-lg mb-2">${result.summary}</div>
+            <div class="text-sm text-gray-600">Records analyzed: ${result.total_records_analyzed}</div>
+        </div>`;
+
+        if (result.anomalies?.length) {
+            html += `<div class="bg-white border rounded-lg p-4 mb-4">
+                <h3 class="font-semibold mb-3">Anomalies (${result.anomalies.length})</h3>
+                <div class="space-y-3">`;
+            result.anomalies.forEach(a => {
+                const color = a.severity === 'HIGH' ? 'red' : a.severity === 'MEDIUM' ? 'yellow' : 'blue';
+                html += `<div class="border-l-4 border-${color}-500 pl-4 py-2">
+                    <div class="flex justify-between">
+                        <span class="font-medium text-sm">${a.anomaly_type.replace(/_/g, ' ').toUpperCase()}</span>
+                        <span class="px-2 py-0.5 rounded text-xs bg-${color}-100 text-${color}-800">${a.severity}</span>
+                    </div>
+                    <p class="text-sm text-gray-600 mt-1">${a.details}</p>
+                    <span class="text-xs text-gray-400">${a.record_id}</span>
+                </div>`;
+            });
+            html += '</div></div>';
+        }
+
+        if (result.analysis) {
+            html += `<div class="bg-white border rounded-lg p-4">
+                <h3 class="font-semibold mb-2">Analysis</h3>
+                <div class="text-sm text-gray-700 whitespace-pre-wrap">${result.analysis}</div>
+            </div>`;
+        }
+
+        el.innerHTML = html;
+    } catch(e) {
+        el.className = 'mt-4 p-4 bg-red-50 rounded text-sm';
+        el.textContent = 'Error: ' + (e.message || e);
+    }
+}
+
+loadAgents();
+</script>
+{% endblock %}

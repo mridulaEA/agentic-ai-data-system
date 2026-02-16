@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block title %}Quality - Agentic AI Data System{% endblock %}
+{% block content %}
+<h1 class="text-3xl font-bold text-gray-900 mb-6">Data Quality</h1>
+
+<div class="bg-white rounded-lg shadow p-6 mb-8">
+    <h2 class="text-xl font-semibold mb-4">Run Validation</h2>
+    <p class="text-sm text-gray-600 mb-4">First generate and apply a mapping, then paste the transformed records below to validate quality.</p>
+    <div class="flex gap-4 items-end mb-4">
+        <div>
+            <label class="block text-sm text-gray-600 mb-1">Quick Validate</label>
+            <select id="quick-connector" class="border rounded px-3 py-2 text-sm">
+                <option value="sap|unified_customer">SAP -> Customer</option>
+                <option value="sap_payments|unified_payment">SAP -> Payment</option>
+                <option value="servicenow|unified_incident">ServiceNow -> Incident</option>
+            </select>
+        </div>
+        <button onclick="quickValidate()" class="bg-blue-600 text-white px-6 py-2 rounded hover:bg-blue-700 transition text-sm">Validate</button>
+    </div>
+    <div id="quality-result" class="hidden"></div>
+</div>
+
+<script>
+async function quickValidate() {
+    const [connector, schema] = document.getElementById('quick-connector').value.split('|');
+    const el = document.getElementById('quality-result');
+    el.className = 'p-4 bg-blue-50 rounded text-sm';
+    el.textContent = 'Running pipeline + validation...';
+    try {
+        // First run pipeline to get records
+        const pipeline = await api('/api/pipeline/run', 'POST', { connector, target_schema: schema });
+        const records = pipeline.sample_records || [];
+        if (!records.length) { el.textContent = 'No records to validate.'; return; }
+
+        const result = await api('/api/quality/validate', 'POST', { records, target_schema: schema });
+        el.className = 'fade-in';
+        let html = `
+            <div class="grid grid-cols-3 gap-4 mb-4">
+                <div class="bg-white border rounded p-4 text-center">
+                    <div class="text-3xl font-bold ${result.quality_score > 0.8 ? 'text-green-600' : result.quality_score > 0.5 ? 'text-yellow-600' : 'text-red-600'}">${(result.quality_score * 100).toFixed(1)}%</div>
+                    <div class="text-sm text-gray-500">Quality Score</div>
+                </div>
+                <div class="bg-white border rounded p-4 text-center">
+                    <div class="text-3xl font-bold text-blue-600">${result.total_records}</div>
+                    <div class="text-sm text-gray-500">Total Records</div>
+                </div>
+                <div class="bg-white border rounded p-4 text-center">
+                    <div class="text-3xl font-bold text-green-600">${result.valid_records}</div>
+                    <div class="text-sm text-gray-500">Valid Records</div>
+                </div>
+            </div>`;
+
+        if (result.field_completeness) {
+            html += '<div class="bg-white border rounded p-4 mb-4"><h3 class="font-semibold mb-2">Field Completeness</h3><div class="space-y-1">';
+            for (const [field, pct] of Object.entries(result.field_completeness)) {
+                const w = Math.round(pct * 100);
+                html += `<div class="flex items-center gap-2 text-sm"><span class="w-32 text-gray-600">${field}</span><div class="flex-1 bg-gray-200 rounded h-3"><div class="bg-blue-500 rounded h-3" style="width:${w}%"></div></div><span class="w-12 text-right text-xs">${w}%</span></div>`;
+            }
+            html += '</div></div>';
+        }
+
+        if (result.issues?.length) {
+            html += `<div class="bg-white border rounded p-4"><h3 class="font-semibold mb-2">Issues (${result.issues.length})</h3><div class="space-y-1 max-h-60 overflow-auto">`;
+            result.issues.forEach(i => {
+                html += `<div class="text-sm py-1 border-b"><span class="px-2 py-0.5 rounded text-xs ${i.severity==='ERROR'?'bg-red-100 text-red-800':'bg-yellow-100 text-yellow-800'}">${i.severity}</span> <span class="font-mono text-xs">${i.field}</span>: ${i.message}</div>`;
+            });
+            html += '</div></div>';
+        }
+
+        el.innerHTML = html;
+    } catch(e) {
+        el.className = 'p-4 bg-red-50 rounded text-sm';
+        el.textContent = 'Error: ' + (e.message || e);
+    }
+}
+</script>
+{% endblock %}

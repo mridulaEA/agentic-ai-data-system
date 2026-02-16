@@ -1,0 +1,114 @@
+{% extends "base.html" %}
+{% block title %}Dashboard - Agentic AI Data System{% endblock %}
+{% block content %}
+<div class="mb-8">
+    <h1 class="text-3xl font-bold text-gray-900 mb-2">Dashboard</h1>
+    <p class="text-gray-600">AI-powered enterprise data integration, normalization, and analysis.</p>
+</div>
+
+<!-- Status Cards -->
+<div class="grid grid-cols-1 md:grid-cols-4 gap-6 mb-8" id="stats-cards">
+    <div class="bg-white rounded-lg shadow p-6">
+        <div class="text-sm text-gray-500">System Status</div>
+        <div class="text-2xl font-bold text-green-600" id="system-status">Loading...</div>
+    </div>
+    <div class="bg-white rounded-lg shadow p-6">
+        <div class="text-sm text-gray-500">Connectors</div>
+        <div class="text-2xl font-bold text-blue-600" id="connector-count">-</div>
+    </div>
+    <div class="bg-white rounded-lg shadow p-6">
+        <div class="text-sm text-gray-500">Knowledge Base</div>
+        <div class="text-2xl font-bold text-purple-600" id="kb-count">-</div>
+    </div>
+    <div class="bg-white rounded-lg shadow p-6">
+        <div class="text-sm text-gray-500">LLM Provider</div>
+        <div class="text-2xl font-bold text-orange-600" id="llm-status">-</div>
+    </div>
+</div>
+
+<!-- Quick Actions -->
+<div class="bg-white rounded-lg shadow p-6 mb-8">
+    <h2 class="text-xl font-semibold mb-4">Quick Pipeline Run</h2>
+    <div class="flex gap-4 items-end">
+        <div>
+            <label class="block text-sm text-gray-600 mb-1">Connector</label>
+            <select id="pipeline-connector" class="border rounded px-3 py-2 text-sm">
+                <option value="sap">SAP (Customers)</option>
+                <option value="sap_payments">SAP (Payments)</option>
+                <option value="servicenow">ServiceNow</option>
+                <option value="snowflake">Snowflake</option>
+                <option value="salesforce">Salesforce</option>
+            </select>
+        </div>
+        <div>
+            <label class="block text-sm text-gray-600 mb-1">Target Schema</label>
+            <select id="pipeline-schema" class="border rounded px-3 py-2 text-sm">
+                <option value="unified_customer">Unified Customer</option>
+                <option value="unified_incident">Unified Incident</option>
+                <option value="unified_payment">Unified Payment</option>
+            </select>
+        </div>
+        <button onclick="runPipeline()" class="bg-blue-600 text-white px-6 py-2 rounded hover:bg-blue-700 transition text-sm font-medium">
+            Run Pipeline
+        </button>
+    </div>
+    <div id="pipeline-result" class="mt-4 hidden"></div>
+</div>
+
+<!-- Recent Jobs -->
+<div class="bg-white rounded-lg shadow p-6">
+    <h2 class="text-xl font-semibold mb-4">Recent Jobs</h2>
+    <div id="jobs-list" class="text-gray-500 text-sm">Loading...</div>
+</div>
+
+<script>
+async function loadDashboard() {
+    try {
+        const [health, connectors, kb] = await Promise.all([
+            api('/api/health'),
+            api('/api/connectors'),
+            api('/api/knowledge/stats'),
+        ]);
+        document.getElementById('system-status').textContent = health.status === 'ok' ? 'Online' : 'Error';
+        document.getElementById('connector-count').textContent = connectors.connectors?.length || 0;
+        document.getElementById('kb-count').textContent = `${kb.vector_count || 0} docs`;
+        document.getElementById('llm-status').textContent = health.has_api_key ? health.llm_provider : 'Heuristic';
+    } catch(e) {
+        document.getElementById('system-status').textContent = 'Offline';
+    }
+    loadJobs();
+}
+
+async function loadJobs() {
+    try {
+        const data = await api('/api/jobs');
+        const el = document.getElementById('jobs-list');
+        if (!data.jobs?.length) { el.textContent = 'No jobs yet.'; return; }
+        el.innerHTML = '<table class="w-full text-left"><thead><tr class="border-b"><th class="pb-2">ID</th><th class="pb-2">Type</th><th class="pb-2">Status</th><th class="pb-2">Created</th></tr></thead><tbody>' +
+            data.jobs.map(j => `<tr class="border-b"><td class="py-2 font-mono text-xs">${j.id}</td><td>${j.job_type}</td><td><span class="px-2 py-1 rounded text-xs ${j.status==='completed'?'bg-green-100 text-green-800':j.status==='failed'?'bg-red-100 text-red-800':'bg-yellow-100 text-yellow-800'}">${j.status}</span></td><td class="text-xs">${j.created_at || ''}</td></tr>`).join('') +
+            '</tbody></table>';
+    } catch(e) { }
+}
+
+async function runPipeline() {
+    const connector = document.getElementById('pipeline-connector').value;
+    const schema = document.getElementById('pipeline-schema').value;
+    const el = document.getElementById('pipeline-result');
+    el.className = 'mt-4 p-4 bg-blue-50 rounded text-sm';
+    el.textContent = 'Running pipeline...';
+    try {
+        const result = await api('/api/pipeline/run', 'POST', { connector, target_schema: schema });
+        el.className = 'mt-4 p-4 bg-green-50 rounded text-sm fade-in';
+        el.innerHTML = `<div class="font-semibold text-green-800 mb-2">Pipeline Complete</div>
+            <div>Records: ${result.records_transformed} | Quality: ${(result.quality_score*100).toFixed(1)}% | Indexed: ${result.records_indexed}</div>
+            <div class="mt-2 text-xs text-gray-600">${result.steps?.map(s => s.step + ': ' + s.detail).join(' -> ')}</div>`;
+        loadDashboard();
+    } catch(e) {
+        el.className = 'mt-4 p-4 bg-red-50 rounded text-sm';
+        el.textContent = 'Pipeline failed: ' + (e.message || e);
+    }
+}
+
+loadDashboard();
+</script>
+{% endblock %}
