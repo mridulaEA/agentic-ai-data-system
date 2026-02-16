@@ -18,19 +18,27 @@ def list_connectors():
 
 @router.post("/{name}/discover")
 def discover_schema(name: str):
+    from src.governance.schema_tracker import track_schema
+
     registry = get_connector_registry()
     connector = registry.get(name)
     if not connector:
         raise HTTPException(404, f"Connector '{name}' not found")
     schema = connector.discover_schema()
     schema_id = repo.save_discovered_schema(name, schema)
+
+    # Track schema version
+    table_name = schema.get("table", "")
+    version_info = track_schema(name, table_name, schema)
+
     return {
         "id": schema_id,
         "system": schema.get("system", name),
-        "table": schema.get("table", ""),
+        "table": table_name,
         "description": schema.get("description", ""),
         "field_count": len(schema.get("fields", {})),
         "fields": schema.get("fields", {}),
+        "version_info": version_info,
     }
 
 

@@ -35,15 +35,57 @@ def run_pipeline(payload: dict, request: Request):
     job_id = repo.create_job("pipeline", {"connector": connector_name, "target_schema": target_schema})
 
     try:
+        from src.governance.schema_tracker import track_schema
+
         # Step 1: Discover schema
         schema = connector.discover_schema()
-        logger.info("Pipeline step 1: Discovered schema for %s (%d fields)", connector_name, len(schema.get("fields", {})))
+        table_name = schema.get("table", "")
+        version_info = track_schema(connector_name, table_name, schema)
+        logger.info("Pipeline step 1: Discovered schema for %s (%d fields, v%d)",
+                     connector_name, len(schema.get("fields", {})), version_info.get("version_number", 1))
 
         # Step 2: Generate mapping
         engine = get_mapping_engine()
         mapping = engine.generate_mapping(connector_name, target_schema)
         mapping_id = mapping.get("id", "")
         logger.info("Pipeline step 2: Generated mapping %s (confidence: %.2f)", mapping_id, mapping.get("confidence_score", 0))
+
+        # Governance checkpoint: if mapping needs approval, hold the pipeline
+        approval_status = mapping.get("approval_status", "pending")
+        if approval_status in ("pending", "needs_expert_review"):
+            repo.log_audit("pipeline_governance_hold", "pipeline", job_id,
+                           details={"mapping_id": mapping_id, "approval_status": approval_status,
+                                    "governance_tier": mapping.get("governance_tier"),
+                                    "confidence": mapping.get("confidence_score", 0)})
+
+            hold_result = {
+                "job_id": job_id,
+                "status": "governance_hold",
+                "connector": connector_name,
+                "target_schema": target_schema,
+                "mapping_id": mapping_id,
+                "mapping_confidence": mapping.get("confidence_score", 0),
+                "governance": {
+                    "tier": mapping.get("governance_tier"),
+                    "risk_level": mapping.get("risk_level"),
+                    "approval_status": approval_status,
+                    "confidence_route": mapping.get("confidence_route"),
+                },
+                "message": f"Pipeline paused: mapping requires {'expert review' if approval_status == 'needs_expert_review' else 'approval'}",
+                "steps": [
+                    {"step": "discover", "status": "completed",
+                     "detail": f"{len(schema.get('fields', {}))} fields discovered (v{version_info.get('version_number', 1)})"},
+                    {"step": "map", "status": "completed",
+                     "detail": f"Mapping {mapping_id} (confidence: {mapping.get('confidence_score', 0):.2f})"},
+                    {"step": "governance", "status": "hold",
+                     "detail": f"Tier {mapping.get('governance_tier', 'tier_1').split('_')[1]} - {approval_status.replace('_', ' ')}"},
+                    {"step": "transform", "status": "pending", "detail": "Awaiting governance approval"},
+                    {"step": "validate", "status": "pending", "detail": "Awaiting governance approval"},
+                    {"step": "index", "status": "pending", "detail": "Awaiting governance approval"},
+                ],
+            }
+            repo.update_job(job_id, "governance_hold", result=hold_result)
+            return hold_result
 
         # Step 3: Apply mapping (transform data)
         records = engine.apply_mapping(mapping_id, connector_override=connector_name)
@@ -60,6 +102,7 @@ def run_pipeline(payload: dict, request: Request):
 
         result = {
             "job_id": job_id,
+            "status": "completed",
             "connector": connector_name,
             "target_schema": target_schema,
             "mapping_id": mapping_id,
@@ -68,10 +111,20 @@ def run_pipeline(payload: dict, request: Request):
             "records_indexed": indexed,
             "quality_score": quality_report.quality_score,
             "quality_issues": len(quality_report.issues),
+            "governance": {
+                "tier": mapping.get("governance_tier"),
+                "risk_level": mapping.get("risk_level"),
+                "approval_status": mapping.get("approval_status"),
+                "confidence_route": mapping.get("confidence_route"),
+            },
             "sample_records": records[:3],
             "steps": [
-                {"step": "discover", "status": "completed", "detail": f"{len(schema.get('fields', {}))} fields discovered"},
-                {"step": "map", "status": "completed", "detail": f"Mapping {mapping_id} (confidence: {mapping.get('confidence_score', 0):.2f})"},
+                {"step": "discover", "status": "completed",
+                 "detail": f"{len(schema.get('fields', {}))} fields discovered (v{version_info.get('version_number', 1)})"},
+                {"step": "map", "status": "completed",
+                 "detail": f"Mapping {mapping_id} (confidence: {mapping.get('confidence_score', 0):.2f})"},
+                {"step": "governance", "status": "completed",
+                 "detail": f"Auto-approved (Tier {mapping.get('governance_tier', 'tier_1').split('_')[1]})"},
                 {"step": "transform", "status": "completed", "detail": f"{len(records)} records transformed"},
                 {"step": "validate", "status": "completed", "detail": f"Quality: {quality_report.quality_score:.3f} ({len(quality_report.issues)} issues)"},
                 {"step": "index", "status": "completed", "detail": f"{indexed} records indexed into knowledge base"},

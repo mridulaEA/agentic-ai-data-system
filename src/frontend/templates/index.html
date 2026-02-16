@@ -26,6 +26,17 @@
     </div>
 </div>
 
+<!-- Governance Summary -->
+<div class="bg-white rounded-lg shadow p-6 mb-8" id="gov-summary">
+    <h2 class="text-xl font-semibold mb-3">Governance</h2>
+    <div class="flex gap-6 text-sm" id="gov-stats">
+        <span class="text-yellow-600 font-medium"><span id="gov-pending">-</span> pending</span>
+        <span class="text-green-600 font-medium"><span id="gov-auto">-</span> auto-approved</span>
+        <span class="text-orange-600 font-medium"><span id="gov-expert">-</span> expert review</span>
+        <a href="/governance" class="text-blue-600 hover:underline ml-auto">View Dashboard</a>
+    </div>
+</div>
+
 <!-- Quick Actions -->
 <div class="bg-white rounded-lg shadow p-6 mb-8">
     <h2 class="text-xl font-semibold mb-4">Quick Pipeline Run</h2>
@@ -64,15 +75,24 @@
 <script>
 async function loadDashboard() {
     try {
-        const [health, connectors, kb] = await Promise.all([
+        const [health, connectors, kb, mappings] = await Promise.all([
             api('/api/health'),
             api('/api/connectors'),
             api('/api/knowledge/stats'),
+            api('/api/mappings'),
         ]);
         document.getElementById('system-status').textContent = health.status === 'ok' ? 'Online' : 'Error';
         document.getElementById('connector-count').textContent = connectors.connectors?.length || 0;
         document.getElementById('kb-count').textContent = `${kb.vector_count || 0} docs`;
         document.getElementById('llm-status').textContent = health.has_api_key ? health.llm_provider : 'Heuristic';
+
+        // Governance stats
+        const all = mappings.mappings || [];
+        const counts = {pending:0, auto_approved:0, needs_expert_review:0};
+        all.forEach(m => { const s = m.approval_status||'pending'; if(counts[s]!==undefined) counts[s]++; });
+        document.getElementById('gov-pending').textContent = counts.pending;
+        document.getElementById('gov-auto').textContent = counts.auto_approved;
+        document.getElementById('gov-expert').textContent = counts.needs_expert_review;
     } catch(e) {
         document.getElementById('system-status').textContent = 'Offline';
     }
@@ -85,7 +105,7 @@ async function loadJobs() {
         const el = document.getElementById('jobs-list');
         if (!data.jobs?.length) { el.textContent = 'No jobs yet.'; return; }
         el.innerHTML = '<table class="w-full text-left"><thead><tr class="border-b"><th class="pb-2">ID</th><th class="pb-2">Type</th><th class="pb-2">Status</th><th class="pb-2">Created</th></tr></thead><tbody>' +
-            data.jobs.map(j => `<tr class="border-b"><td class="py-2 font-mono text-xs">${j.id}</td><td>${j.job_type}</td><td><span class="px-2 py-1 rounded text-xs ${j.status==='completed'?'bg-green-100 text-green-800':j.status==='failed'?'bg-red-100 text-red-800':'bg-yellow-100 text-yellow-800'}">${j.status}</span></td><td class="text-xs">${j.created_at || ''}</td></tr>`).join('') +
+            data.jobs.map(j => `<tr class="border-b"><td class="py-2 font-mono text-xs">${j.id}</td><td>${j.job_type}</td><td><span class="px-2 py-1 rounded text-xs ${j.status==='completed'?'bg-green-100 text-green-800':j.status==='failed'?'bg-red-100 text-red-800':j.status==='governance_hold'?'bg-orange-100 text-orange-800':'bg-yellow-100 text-yellow-800'}">${j.status==='governance_hold'?'governance hold':j.status}</span></td><td class="text-xs">${j.created_at || ''}</td></tr>`).join('') +
             '</tbody></table>';
     } catch(e) { }
 }
@@ -98,10 +118,20 @@ async function runPipeline() {
     el.textContent = 'Running pipeline...';
     try {
         const result = await api('/api/pipeline/run', 'POST', { connector, target_schema: schema });
-        el.className = 'mt-4 p-4 bg-green-50 rounded text-sm fade-in';
-        el.innerHTML = `<div class="font-semibold text-green-800 mb-2">Pipeline Complete</div>
-            <div>Records: ${result.records_transformed} | Quality: ${(result.quality_score*100).toFixed(1)}% | Indexed: ${result.records_indexed}</div>
-            <div class="mt-2 text-xs text-gray-600">${result.steps?.map(s => s.step + ': ' + s.detail).join(' -> ')}</div>`;
+        if (result.status === 'governance_hold') {
+            el.className = 'mt-4 p-4 bg-yellow-50 rounded text-sm fade-in';
+            el.innerHTML = `<div class="font-semibold text-yellow-800 mb-2">Pipeline Paused - Governance Hold</div>
+                <div>${result.message}</div>
+                <div class="mt-1 text-xs">Mapping: ${result.mapping_id} | Tier: ${result.governance?.tier} | Risk: ${result.governance?.risk_level}</div>
+                <div class="mt-2"><a href="/governance" class="text-blue-600 hover:underline text-sm">Go to Governance Dashboard to approve</a></div>
+                <div class="mt-2 text-xs text-gray-600">${result.steps?.map(s => s.step + ': ' + s.status).join(' -> ')}</div>`;
+        } else {
+            el.className = 'mt-4 p-4 bg-green-50 rounded text-sm fade-in';
+            el.innerHTML = `<div class="font-semibold text-green-800 mb-2">Pipeline Complete</div>
+                <div>Records: ${result.records_transformed} | Quality: ${(result.quality_score*100).toFixed(1)}% | Indexed: ${result.records_indexed}</div>
+                <div class="mt-1 text-xs">Governance: ${result.governance?.tier} | ${result.governance?.approval_status?.replace(/_/g,' ')}</div>
+                <div class="mt-2 text-xs text-gray-600">${result.steps?.map(s => s.step + ': ' + s.detail).join(' -> ')}</div>`;
+        }
         loadDashboard();
     } catch(e) {
         el.className = 'mt-4 p-4 bg-red-50 rounded text-sm';

@@ -46,3 +46,12 @@ class SchemaMapping(BaseModel):
     warnings: list[str] = Field(default_factory=list)
     transformation_notes: str = ""
     approved: bool = False
+    # Governance fields (backward-compatible defaults)
+    governance_tier: str = "tier_1"
+    risk_level: str = "low"
+    approval_status: str = "pending"
+    confidence_route: str = "standard"
+    approved_by: Optional[str] = None
+    rejection_reason: Optional[str] = None
+    version: int = 1
+    pattern_id: Optional[str] = None

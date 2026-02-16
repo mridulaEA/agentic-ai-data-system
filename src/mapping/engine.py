@@ -23,6 +23,8 @@ class MappingEngine:
 
     def generate_mapping(self, source_system: str, target_schema_name: str) -> dict:
         """Generate a mapping from source_system to target_schema_name."""
+        from src.governance.classifier import classify_mapping
+
         if target_schema_name not in TARGET_SCHEMAS:
             raise ValueError(f"Unknown target schema '{target_schema_name}'. Available: {list(TARGET_SCHEMAS.keys())}")
 
@@ -33,28 +35,66 @@ class MappingEngine:
             mapping = self._ai_mapping(source_system, target_schema_name)
             if mapping:
                 mapping["id"] = str(uuid.uuid4())[:8]
+                # Governance classification
+                governance = classify_mapping(mapping)
+                mapping.update(governance)
+                # Auto-approve sets approved=True
+                if governance.get("approval_status") == "auto_approved":
+                    mapping["approved"] = True
                 repo.save_mapping(mapping)
+                # Audit trail
+                repo.log_audit("mapping_generated", "mapping", mapping["id"],
+                               details={"source": source_system, "target": target_schema_name,
+                                        "confidence": mapping.get("confidence_score", 0),
+                                        "governance_tier": governance.get("governance_tier")})
+                if mapping.get("approved"):
+                    repo.log_audit("mapping_auto_approved", "mapping", mapping["id"],
+                                   details={"confidence": mapping.get("confidence_score", 0),
+                                            "tier": governance.get("governance_tier")})
                 return mapping
 
         # Fall back to heuristic
         mapping = self._heuristic_mapping(source_system, target_schema_name)
         mapping["id"] = str(uuid.uuid4())[:8]
+        # Governance classification
+        governance = classify_mapping(mapping)
+        mapping.update(governance)
+        if governance.get("approval_status") == "auto_approved":
+            mapping["approved"] = True
         repo.save_mapping(mapping)
+        repo.log_audit("mapping_generated", "mapping", mapping["id"],
+                       details={"source": source_system, "target": target_schema_name,
+                                "confidence": mapping.get("confidence_score", 0),
+                                "governance_tier": governance.get("governance_tier"),
+                                "method": "heuristic"})
+        if mapping.get("approved"):
+            repo.log_audit("mapping_auto_approved", "mapping", mapping["id"],
+                           details={"confidence": mapping.get("confidence_score", 0),
+                                    "tier": governance.get("governance_tier")})
         return mapping
 
     def _ai_mapping(self, source_system: str, target_schema_name: str) -> dict | None:
+        from src.security.sanitizer import sanitize_schema_text, mask_pii_in_record
+
         try:
             source_desc = describe_schema(source_system)
         except KeyError:
             return None
 
         target_desc = json.dumps(TARGET_SCHEMAS[target_schema_name], indent=2)
+
+        # Sanitize schema text before sending to LLM
+        source_desc = sanitize_schema_text(source_desc)
+        target_desc = sanitize_schema_text(target_desc)
+
         registry = get_connector_registry()
         connector = registry.get(source_system)
         if not connector:
             return None
         data = connector.fetch_data()
-        sample = json.dumps(data[0], indent=2, default=str) if data else "{}"
+        # Mask PII in sample data before sending to LLM
+        sample_record = mask_pii_in_record(data[0]) if data else {}
+        sample = json.dumps(sample_record, indent=2, default=str)
 
         llm = get_llm()
         return llm.generate_json(

@@ -51,10 +51,19 @@ class LLMProvider:
 
     def generate_json(self, system_prompt: str, user_prompt: str) -> Optional[dict]:
         """Call LLM and parse JSON response. Returns None on failure."""
+        from src.security.sanitizer import check_prompt_injection, validate_llm_mapping_output
+
         if not self._client:
             return None
 
+        # Pre-call: check for prompt injection
+        is_safe, reason = check_prompt_injection(user_prompt)
+        if not is_safe:
+            logger.warning("LLM call blocked: %s", reason)
+            return None
+
         try:
+            result = None
             if self._provider == "openai":
                 resp = self._client.chat.completions.create(
                     model=self._settings.openai_model,
@@ -65,7 +74,7 @@ class LLMProvider:
                     temperature=0.1,
                     response_format={"type": "json_object"},
                 )
-                return json.loads(resp.choices[0].message.content)
+                result = json.loads(resp.choices[0].message.content)
 
             elif self._provider == "anthropic":
                 resp = self._client.messages.create(
@@ -78,7 +87,16 @@ class LLMProvider:
                 content = resp.content[0].text
                 if content.startswith("```"):
                     content = content.split("\n", 1)[1].rsplit("```", 1)[0]
-                return json.loads(content)
+                result = json.loads(content)
+
+            # Post-call: validate output structure
+            if result is not None:
+                validation_warnings = validate_llm_mapping_output(result)
+                if validation_warnings:
+                    existing = result.get("warnings", [])
+                    result["warnings"] = existing + validation_warnings
+
+            return result
 
         except Exception as e:
             logger.error("LLM call failed: %s", e)

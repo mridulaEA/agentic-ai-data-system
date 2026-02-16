@@ -21,6 +21,7 @@ from src.api.routes_agents import router as agents_router
 from src.api.routes_quality import router as quality_router
 from src.api.routes_pipeline import router as pipeline_router
 from src.api.routes_jobs import router as jobs_router
+from src.api.routes_governance import router as governance_router
 from src.config import get_settings
 from src.knowledge.graph_store import GraphStore
 from src.knowledge.hybrid_retriever import HybridRetriever
@@ -28,6 +29,7 @@ from src.knowledge.indexer import Indexer
 from src.knowledge.sparse_store import SparseStore
 from src.knowledge.vector_store import VectorStore
 from src.persistence.database import init_db
+from src.persistence.repositories import seed_default_patterns
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger(__name__)
@@ -44,7 +46,8 @@ async def lifespan(app: FastAPI):
 
     # Database
     init_db()
-    logger.info("SQLite initialized")
+    seed_default_patterns()
+    logger.info("SQLite initialized (with governance tables and default patterns)")
 
     # Knowledge base stores
     vector_store = VectorStore()
@@ -103,6 +106,7 @@ def create_app() -> FastAPI:
     app.include_router(quality_router, prefix="/api")
     app.include_router(pipeline_router, prefix="/api")
     app.include_router(jobs_router, prefix="/api")
+    app.include_router(governance_router, prefix="/api")
 
     # Health endpoint
     @app.get("/api/health")
@@ -138,6 +142,10 @@ def create_app() -> FastAPI:
     @app.get("/quality", response_class=HTMLResponse)
     def quality_page(request: Request):
         return templates.TemplateResponse("quality.html", {"request": request})
+
+    @app.get("/governance", response_class=HTMLResponse)
+    def governance_page(request: Request):
+        return templates.TemplateResponse("governance.html", {"request": request})
 
     return app
 

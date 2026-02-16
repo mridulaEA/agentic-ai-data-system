@@ -1,0 +1,226 @@
+{% extends "base.html" %}
+{% block title %}Governance - Agentic AI Data System{% endblock %}
+{% block content %}
+<h1 class="text-3xl font-bold text-gray-900 mb-6">Governance Dashboard</h1>
+
+<!-- Summary Stats -->
+<div class="grid grid-cols-1 md:grid-cols-4 gap-6 mb-8" id="gov-stats">
+    <div class="bg-white rounded-lg shadow p-6">
+        <div class="text-sm text-gray-500">Pending Approval</div>
+        <div class="text-2xl font-bold text-yellow-600" id="stat-pending">-</div>
+    </div>
+    <div class="bg-white rounded-lg shadow p-6">
+        <div class="text-sm text-gray-500">Auto-Approved</div>
+        <div class="text-2xl font-bold text-green-600" id="stat-auto">-</div>
+    </div>
+    <div class="bg-white rounded-lg shadow p-6">
+        <div class="text-sm text-gray-500">Expert Review</div>
+        <div class="text-2xl font-bold text-orange-600" id="stat-expert">-</div>
+    </div>
+    <div class="bg-white rounded-lg shadow p-6">
+        <div class="text-sm text-gray-500">Rejected</div>
+        <div class="text-2xl font-bold text-red-600" id="stat-rejected">-</div>
+    </div>
+</div>
+
+<!-- Pending Approval Queue -->
+<div class="bg-white rounded-lg shadow p-6 mb-8">
+    <h2 class="text-xl font-semibold mb-4">Pending Approval Queue</h2>
+    <div id="pending-list" class="text-gray-500 text-sm">Loading...</div>
+</div>
+
+<!-- Audit Log -->
+<div class="bg-white rounded-lg shadow p-6 mb-8">
+    <h2 class="text-xl font-semibold mb-4">Audit Log</h2>
+    <div class="mb-3">
+        <select id="audit-filter" onchange="loadAuditLog()" class="border rounded px-3 py-1 text-sm">
+            <option value="">All</option>
+            <option value="mapping">Mappings</option>
+            <option value="schema">Schemas</option>
+            <option value="pattern">Patterns</option>
+            <option value="pipeline">Pipeline</option>
+        </select>
+    </div>
+    <div id="audit-list" class="text-gray-500 text-sm">Loading...</div>
+</div>
+
+<!-- Schema Versions -->
+<div class="bg-white rounded-lg shadow p-6 mb-8">
+    <h2 class="text-xl font-semibold mb-4">Schema Version History</h2>
+    <div id="versions-list" class="text-gray-500 text-sm">Loading...</div>
+</div>
+
+<!-- Pattern Library -->
+<div class="bg-white rounded-lg shadow p-6">
+    <h2 class="text-xl font-semibold mb-4">Pattern Library</h2>
+    <div id="patterns-list" class="text-gray-500 text-sm">Loading...</div>
+</div>
+
+<!-- Approve/Reject Modal -->
+<div id="gov-modal" class="fixed inset-0 bg-black bg-opacity-50 hidden flex items-center justify-center z-50">
+    <div class="bg-white rounded-lg shadow-xl p-6 w-96">
+        <h3 id="modal-title" class="text-lg font-semibold mb-4"></h3>
+        <div class="mb-3">
+            <label class="block text-sm text-gray-600 mb-1">Your Name</label>
+            <input id="modal-actor" type="text" class="border rounded px-3 py-2 text-sm w-full" placeholder="e.g. john.doe">
+        </div>
+        <div class="mb-4">
+            <label class="block text-sm text-gray-600 mb-1">Reason</label>
+            <textarea id="modal-reason" class="border rounded px-3 py-2 text-sm w-full" rows="3" placeholder="Reason for approval/rejection..."></textarea>
+        </div>
+        <div class="flex gap-2 justify-end">
+            <button onclick="closeModal()" class="px-4 py-2 border rounded text-sm hover:bg-gray-100">Cancel</button>
+            <button id="modal-submit" class="px-4 py-2 rounded text-sm text-white"></button>
+        </div>
+    </div>
+</div>
+
+<script>
+let _modalCallback = null;
+
+function openModal(title, action, mappingId) {
+    document.getElementById('modal-title').textContent = title;
+    const btn = document.getElementById('modal-submit');
+    if (action === 'approve') {
+        btn.textContent = 'Approve';
+        btn.className = 'px-4 py-2 rounded text-sm text-white bg-green-600 hover:bg-green-700';
+    } else {
+        btn.textContent = 'Reject';
+        btn.className = 'px-4 py-2 rounded text-sm text-white bg-red-600 hover:bg-red-700';
+    }
+    document.getElementById('modal-actor').value = '';
+    document.getElementById('modal-reason').value = '';
+    document.getElementById('gov-modal').classList.remove('hidden');
+    _modalCallback = () => submitModal(action, mappingId);
+    btn.onclick = _modalCallback;
+}
+
+function closeModal() {
+    document.getElementById('gov-modal').classList.add('hidden');
+    _modalCallback = null;
+}
+
+async function submitModal(action, mappingId) {
+    const actor = document.getElementById('modal-actor').value.trim();
+    const reason = document.getElementById('modal-reason').value.trim();
+    if (!actor) { alert('Name is required'); return; }
+    if (action === 'reject' && !reason) { alert('Reason is required for rejection'); return; }
+
+    try {
+        if (action === 'approve') {
+            await governanceApprove(mappingId, actor, reason);
+        } else {
+            await governanceReject(mappingId, actor, reason);
+        }
+        closeModal();
+        loadAll();
+    } catch(e) {
+        alert('Error: ' + e.message);
+    }
+}
+
+async function loadPending() {
+    try {
+        const [pending, expert] = await Promise.all([
+            api('/api/governance/mappings/pending'),
+            api('/api/governance/mappings/needs-expert'),
+        ]);
+        const all = [...(pending.mappings||[]), ...(expert.mappings||[])];
+        const el = document.getElementById('pending-list');
+        if (!all.length) { el.textContent = 'No mappings pending approval.'; return; }
+        el.innerHTML = '<table class="w-full text-left text-sm"><thead><tr class="border-b"><th class="pb-2">ID</th><th class="pb-2">Source</th><th class="pb-2">Target</th><th class="pb-2">Confidence</th><th class="pb-2">Tier</th><th class="pb-2">Risk</th><th class="pb-2">Status</th><th class="pb-2">Actions</th></tr></thead><tbody>' +
+            all.map(m => `<tr class="border-b">
+                <td class="py-2 font-mono text-xs">${m.id||''}</td>
+                <td>${m.source_system||''}</td>
+                <td>${m.target_schema||''}</td>
+                <td>${((m.confidence_score||0)*100).toFixed(0)}%</td>
+                <td><span class="px-2 py-0.5 rounded text-xs ${tierColor(m.governance_tier)}">${tierLabel(m.governance_tier)}</span></td>
+                <td><span class="px-2 py-0.5 rounded text-xs ${riskColor(m.risk_level)}">${m.risk_level||'low'}</span></td>
+                <td><span class="px-2 py-0.5 rounded text-xs ${statusColor(m.approval_status)}">${(m.approval_status||'pending').replace('_',' ')}</span></td>
+                <td class="flex gap-1">
+                    <button onclick="openModal('Approve Mapping ${m.id}','approve','${m.id}')" class="text-green-600 hover:underline text-xs">Approve</button>
+                    <button onclick="openModal('Reject Mapping ${m.id}','reject','${m.id}')" class="text-red-600 hover:underline text-xs">Reject</button>
+                </td>
+            </tr>`).join('') + '</tbody></table>';
+    } catch(e) { document.getElementById('pending-list').textContent = 'Error loading.'; }
+}
+
+async function loadStats() {
+    try {
+        const mappings = await api('/api/mappings');
+        const all = mappings.mappings || [];
+        const counts = {pending:0, auto_approved:0, needs_expert_review:0, rejected:0, approved:0};
+        all.forEach(m => { const s = m.approval_status||'pending'; if(counts[s]!==undefined) counts[s]++; });
+        document.getElementById('stat-pending').textContent = counts.pending;
+        document.getElementById('stat-auto').textContent = counts.auto_approved;
+        document.getElementById('stat-expert').textContent = counts.needs_expert_review;
+        document.getElementById('stat-rejected').textContent = counts.rejected;
+    } catch(e) {}
+}
+
+async function loadAuditLog() {
+    const filter = document.getElementById('audit-filter').value;
+    const url = filter ? `/api/governance/audit?entity_type=${filter}` : '/api/governance/audit';
+    try {
+        const data = await api(url);
+        const el = document.getElementById('audit-list');
+        if (!data.audit_log?.length) { el.textContent = 'No audit entries.'; return; }
+        el.innerHTML = '<table class="w-full text-left text-sm"><thead><tr class="border-b"><th class="pb-2">Time</th><th class="pb-2">Action</th><th class="pb-2">Type</th><th class="pb-2">Entity</th><th class="pb-2">Actor</th><th class="pb-2">Details</th></tr></thead><tbody>' +
+            data.audit_log.slice(0,50).map(a => `<tr class="border-b">
+                <td class="py-2 text-xs text-gray-500">${a.timestamp||''}</td>
+                <td class="text-xs font-medium">${(a.action||'').replace(/_/g,' ')}</td>
+                <td class="text-xs">${a.entity_type||''}</td>
+                <td class="font-mono text-xs">${a.entity_id||''}</td>
+                <td class="text-xs">${a.actor||''}</td>
+                <td class="text-xs text-gray-500">${JSON.stringify(a.details||{}).substring(0,80)}</td>
+            </tr>`).join('') + '</tbody></table>';
+    } catch(e) { document.getElementById('audit-list').textContent = 'Error loading.'; }
+}
+
+async function loadVersions() {
+    try {
+        const data = await api('/api/governance/schema-versions');
+        const el = document.getElementById('versions-list');
+        if (!data.schema_versions?.length) { el.textContent = 'No schema versions tracked yet.'; return; }
+        el.innerHTML = '<table class="w-full text-left text-sm"><thead><tr class="border-b"><th class="pb-2">System</th><th class="pb-2">Table</th><th class="pb-2">Version</th><th class="pb-2">Hash</th><th class="pb-2">Changes</th><th class="pb-2">Date</th></tr></thead><tbody>' +
+            data.schema_versions.map(v => {
+                let changes = '';
+                try { const c = JSON.parse(v.changes_json||'{}'); changes = c.has_changes ? `Added: ${(c.added||[]).length}, Removed: ${(c.removed||[]).length}` : 'Initial'; } catch(e) { changes = 'Initial'; }
+                return `<tr class="border-b">
+                    <td class="py-2">${v.system_name||''}</td>
+                    <td>${v.table_name||''}</td>
+                    <td><span class="px-2 py-0.5 bg-blue-100 text-blue-800 rounded text-xs">v${v.version_number}</span></td>
+                    <td class="font-mono text-xs">${v.schema_hash||''}</td>
+                    <td class="text-xs">${changes}</td>
+                    <td class="text-xs text-gray-500">${v.created_at||''}</td>
+                </tr>`;
+            }).join('') + '</tbody></table>';
+    } catch(e) { document.getElementById('versions-list').textContent = 'Error loading.'; }
+}
+
+async function loadPatterns() {
+    try {
+        const data = await api('/api/governance/patterns');
+        const el = document.getElementById('patterns-list');
+        if (!data.patterns?.length) { el.textContent = 'No patterns.'; return; }
+        el.innerHTML = '<table class="w-full text-left text-sm"><thead><tr class="border-b"><th class="pb-2">Source</th><th class="pb-2">Target</th><th class="pb-2">Tier</th><th class="pb-2">Risk</th><th class="pb-2">Threshold</th><th class="pb-2">Description</th></tr></thead><tbody>' +
+            data.patterns.map(p => `<tr class="border-b">
+                <td class="py-2">${p.source_system||''}</td>
+                <td>${p.target_schema||''}</td>
+                <td><span class="px-2 py-0.5 rounded text-xs ${tierColor(p.governance_tier)}">${tierLabel(p.governance_tier)}</span></td>
+                <td><span class="px-2 py-0.5 rounded text-xs ${riskColor(p.risk_level)}">${p.risk_level||''}</span></td>
+                <td>${((p.confidence_threshold||0)*100).toFixed(0)}%</td>
+                <td class="text-xs text-gray-500">${p.description||''}</td>
+            </tr>`).join('') + '</tbody></table>';
+    } catch(e) { document.getElementById('patterns-list').textContent = 'Error loading.'; }
+}
+
+function tierColor(t) { return t==='tier_3'?'bg-red-100 text-red-800':t==='tier_2'?'bg-yellow-100 text-yellow-800':'bg-green-100 text-green-800'; }
+function tierLabel(t) { return t==='tier_3'?'Tier 3':t==='tier_2'?'Tier 2':'Tier 1'; }
+function riskColor(r) { return r==='high'?'bg-red-100 text-red-800':r==='medium'?'bg-yellow-100 text-yellow-800':'bg-green-100 text-green-800'; }
+function statusColor(s) { return s==='auto_approved'||s==='approved'?'bg-green-100 text-green-800':s==='rejected'?'bg-red-100 text-red-800':s==='needs_expert_review'?'bg-orange-100 text-orange-800':'bg-yellow-100 text-yellow-800'; }
+
+function loadAll() { loadStats(); loadPending(); loadAuditLog(); loadVersions(); loadPatterns(); }
+loadAll();
+</script>
+{% endblock %}

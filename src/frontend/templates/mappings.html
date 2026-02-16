@@ -70,7 +70,10 @@ async function generateMapping() {
 }
 
 async function approveMapping(id) {
-    await api(`/api/mappings/${id}/approve`, 'PUT');
+    const reason = prompt('Reason for approval (optional):') || '';
+    const actor = prompt('Your name:');
+    if (!actor) return;
+    await api(`/api/mappings/${id}/approve`, 'PUT', { approved_by: actor, reason });
     loadMappings();
 }
 
@@ -85,13 +88,23 @@ async function loadMappings() {
     const data = await api('/api/mappings');
     const el = document.getElementById('mappings-list');
     if (!data.mappings?.length) { el.textContent = 'No mappings yet.'; return; }
-    el.innerHTML = '<table class="w-full text-left text-sm"><thead><tr class="border-b"><th class="pb-2">ID</th><th class="pb-2">Source</th><th class="pb-2">Target</th><th class="pb-2">Confidence</th><th class="pb-2">Status</th><th class="pb-2">Actions</th></tr></thead><tbody>' +
+    const tierColor = t => t==='tier_3'?'bg-red-100 text-red-800':t==='tier_2'?'bg-yellow-100 text-yellow-800':'bg-green-100 text-green-800';
+    const tierLabel = t => t==='tier_3'?'Tier 3':t==='tier_2'?'Tier 2':'Tier 1';
+    const riskColor = r => r==='high'?'bg-red-100 text-red-800':r==='medium'?'bg-yellow-100 text-yellow-800':'bg-green-100 text-green-800';
+    const statusLabel = s => { if(s==='auto_approved') return 'Auto-Approved'; return (s||'pending').replace(/_/g,' ').replace(/\b\w/g,c=>c.toUpperCase()); };
+    const statusColor = s => s==='auto_approved'||s==='approved'?'bg-green-100 text-green-800':s==='rejected'?'bg-red-100 text-red-800':s==='needs_expert_review'?'bg-orange-100 text-orange-800':'bg-yellow-100 text-yellow-800';
+    const routeColor = r => r==='expedited'?'bg-green-100 text-green-800':r==='expert'?'bg-red-100 text-red-800':'bg-blue-100 text-blue-800';
+
+    el.innerHTML = '<table class="w-full text-left text-sm"><thead><tr class="border-b"><th class="pb-2">ID</th><th class="pb-2">Source</th><th class="pb-2">Target</th><th class="pb-2">Confidence</th><th class="pb-2">Tier</th><th class="pb-2">Risk</th><th class="pb-2">Status</th><th class="pb-2">Route</th><th class="pb-2">Actions</th></tr></thead><tbody>' +
         data.mappings.map(m => `<tr class="border-b">
             <td class="py-2 font-mono text-xs">${m.id || ''}</td>
             <td>${m.source_system || ''}</td>
             <td>${m.target_schema || ''}</td>
             <td>${((m.confidence_score || 0) * 100).toFixed(0)}%</td>
-            <td><span class="px-2 py-1 rounded text-xs ${m.approved ? 'bg-green-100 text-green-800' : 'bg-yellow-100 text-yellow-800'}">${m.approved ? 'Approved' : 'Pending'}</span></td>
+            <td><span class="px-2 py-0.5 rounded text-xs ${tierColor(m.governance_tier)}">${tierLabel(m.governance_tier)}</span></td>
+            <td><span class="px-2 py-0.5 rounded text-xs ${riskColor(m.risk_level)}">${m.risk_level||'low'}</span></td>
+            <td><span class="px-2 py-0.5 rounded text-xs ${statusColor(m.approval_status)}">${statusLabel(m.approval_status)}</span></td>
+            <td><span class="px-2 py-0.5 rounded text-xs ${routeColor(m.confidence_route)}">${m.confidence_route||'standard'}</span></td>
             <td class="flex gap-1">${!m.approved ? `<button onclick="approveMapping('${m.id}')" class="text-green-600 hover:underline text-xs">Approve</button>` : ''}
             <button onclick="applyMapping('${m.id}')" class="text-purple-600 hover:underline text-xs">Apply</button></td>
         </tr>`).join('') + '</tbody></table>';

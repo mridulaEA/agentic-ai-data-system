@@ -1,6 +1,8 @@
 """API routes for mapping generation, approval, and application."""
 from __future__ import annotations
 
+from typing import Optional
+
 from fastapi import APIRouter, HTTPException
 
 from src.mapping.engine import get_mapping_engine
@@ -39,8 +41,12 @@ def get_mapping(mapping_id: str):
 
 
 @router.put("/{mapping_id}/approve")
-def approve_mapping(mapping_id: str):
-    success = repo.approve_mapping(mapping_id)
+def approve_mapping(mapping_id: str, payload: Optional[dict] = None):
+    if payload and payload.get("approved_by"):
+        success = repo.approve_mapping_with_audit(
+            mapping_id, payload["approved_by"], payload.get("reason", ""))
+    else:
+        success = repo.approve_mapping(mapping_id)
     if not success:
         raise HTTPException(404, f"Mapping '{mapping_id}' not found")
     return {"message": f"Mapping '{mapping_id}' approved", "approved": True}
